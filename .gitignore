@@ -1,0 +1,11 @@
+# Zephyr generated build files
+build/
+**/build/
+
+# Python virtual environments
+.venv/
+__pycache__/
+
+# Temporary files
+*.log
+*.tmp
