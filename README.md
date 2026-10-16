@@ -391,19 +391,52 @@ A leading NUL character (`␀`) was observed once at reset; Hello World printed 
 
 **Result: Zephyr firmware was successfully compiled, flashed, booted, and verified over UART on physical hardware.**
 
-## 8A. Next: GPIO LED Blinky (planned; not tested yet)
+## planned Items
 
-Close miniterm before reusing the board, then build Zephyr's official Blinky sample in its own build directory:
 
-```powershell
-cd $HOME\zephyrproject\zephyr
-west build -b xg24_rb4187c samples/basic/blinky -d build/blinky -p always
 ```
+01_gpio/
+LED, buttons, interrupts
 
-**Do not mark Blinky as verified until the build succeeds and the physical LED is observed blinking.** Once the build passes, flash from the matching build directory:
 
-```powershell
-west flash -d build/blinky -r jlink
+02_uart/
+Serial TX/RX
+
+
+03_timers/
+Delays, timers, counters
+
+
+04_pwm/
+PWM generation
+
+
+05_adc/
+Analog sampling
+
+
+06_i2c/
+I2C peripheral communication
+
+
+07_spi/
+SPI peripheral communication
+
+
+08_threads/
+Thread scheduling
+
+
+09_synchronization/
+Mutexes, semaphores, queues
+
+
+10_power_management/
+Sleep and low-power modes
+
+
+11_wireless/
+Bluetooth LE / radio
 ```
 
 Planned follow-up modules: GPIO LED, button input and interrupts; timers and PWM; UART, I2C, SPI, ADC; Zephyr threads and synchronization; watchdog, low-power modes, and wireless as supported by the hardware.
