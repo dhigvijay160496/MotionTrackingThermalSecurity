@@ -1,0 +1,6 @@
+
+/* Enable EFR32xG24 IADC0 peripheral */
+
+&adc0 {
+    status = "okay";
+};
