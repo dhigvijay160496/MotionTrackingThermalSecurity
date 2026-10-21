@@ -1,0 +1,18 @@
+
+/*
+ * VL53L0X Time-of-Flight distance sensor
+ *
+ * Board: EFR32MG24 (BRD4187C)
+ * Interface: I2C0
+ * Address: 0x29
+ */
+
+&i2c0 {
+    status = "okay";
+
+    vl53l0x: vl53l0x@29 {
+        compatible = "st,vl53l0x";
+        reg = <0x29>;
+        status = "okay";
+    };
+};
