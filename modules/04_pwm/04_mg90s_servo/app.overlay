@@ -1,0 +1,34 @@
+
+#include <zephyr/dt-bindings/pinctrl/silabs/xg24-pinctrl.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+    servo_pwms {
+        compatible = "pwm-leds";
+
+        servo0: servo_0 {
+            pwms = <&servo_timer_pwm 0 20000000 PWM_POLARITY_NORMAL>;
+        };
+    };
+};
+
+/* Route TIMER1 channel 0 to PA5 / EXP pin 7 */
+&pinctrl {
+    timer1_servo_default: timer1_servo_default {
+        group0 {
+            pins = <TIMER1_CC0_PA5>;
+            drive-push-pull;
+            output-low;
+        };
+    };
+};
+
+&timer1 {
+    status = "okay";
+
+    servo_timer_pwm: pwm {
+        status = "okay";
+        pinctrl-0 = <&timer1_servo_default>;
+        pinctrl-names = "default";
+    };
+};
