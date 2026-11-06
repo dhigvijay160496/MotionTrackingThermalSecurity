@@ -4,15 +4,27 @@
 # Board: Silicon Labs BRD4187C
 # ==============================================
 
-# Board configuration
-BOARD ?= xg24_rb4187c
+
+BOARD_TYPE ?= XG24
+
+ifeq ($(BOARD_TYPE),XG24)
+    BOARD := xg24_rb4187c
+else ifeq ($(BOARD_TYPE),ESP32S3)
+    BOARD := esp32s3_devkitc/esp32s3/procpu
+else
+    $(error Unsupported BOARD_TYPE: $(BOARD_TYPE))
+endif
 
 # Active application
 APP ?= 01_gpio/01_led_blinky
 
 # Project directories
 APP_DIR = modules/$(APP)
-BUILD_DIR = build/$(notdir $(APP))
+ifeq ($(BOARD_TYPE),ESP32S3)
+    BUILD_DIR = build/esp32s3_$(notdir $(APP))
+else
+    BUILD_DIR = build/$(notdir $(APP))
+endif
 
 # Windows Zephyr installation
 ZEPHYR_HOME = C:/Users/FPGA/zephyrproject
@@ -42,8 +54,16 @@ rebuild:
 	"$(WEST)" build -b $(BOARD) -s $(APP_DIR) -d $(BUILD_DIR) -p always -- -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 # Build and flash firmware
+# ESP32-S3 serial flashing speed
+FLASH_BAUD ?= 115200
+
+# Build and flash firmware
 flash: build
+ifeq ($(BOARD_TYPE),ESP32S3)
+	"$(WEST)" flash -d $(BUILD_DIR) -r esp32 --esp-device $(COM_PORT) --esp-baud-rate $(FLASH_BAUD)
+else
 	"$(WEST)" flash -d $(BUILD_DIR) -r jlink
+endif
 
 # Open UART console
 monitor:
