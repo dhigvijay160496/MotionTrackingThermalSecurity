@@ -1,0 +1,9 @@
+
+/*
+ * ESP32-S3 RTC timer wake-up configuration
+ */
+
+&rtc_timer {
+    status = "okay";
+    wakeup-source;
+};
