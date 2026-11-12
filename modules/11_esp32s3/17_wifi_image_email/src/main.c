@@ -712,6 +712,8 @@ int main(void)
 
     int64_t wifi_auto_start_time_ms;
 
+    bool automatic_time_attempted = false;
+
     /* Verify that UART is initialized. */
     if (!device_is_ready(uart_device)) {
         return 0;
@@ -786,6 +788,29 @@ int main(void)
                 serial_write("\nESP32S3> ");
             }
         }
+
+    /*
+    * Automatically synchronize time once Wi-Fi
+    * has obtained an IPv4 address.
+    */
+    if (!automatic_time_attempted &&
+        wifi_manager_has_ip()) {
+
+        automatic_time_attempted = true;
+
+        serial_write("\n[Time] Automatic synchronization\n");
+
+        int result = time_sync_now(serial_write);
+
+        if (result == 0) {
+            serial_write("[Time] System clock ready.\n");
+        } else {
+            serial_write("[Time] Automatic sync failed.\n");
+            serial_write("Use the time command to retry.\n");
+        }
+
+        serial_write("\nESP32S3> ");
+    }        
 
         result = uart_poll_in(
             uart_device,
