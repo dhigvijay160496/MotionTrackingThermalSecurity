@@ -14,4 +14,7 @@ target_sources(app PRIVATE
     src/wifi_manager.c
     src/https_client.c
     src/time_sync.c
+    src/image_data.c
+    src/image_base64.c
+    src/gmail_client.c
 )

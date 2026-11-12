@@ -14,6 +14,9 @@
 #include "https_client.h"
 
 #include "time_sync.h"
+#include "image_data.h"
+#include "image_base64.h"
+#include "gmail_client.h"
 
 #define INPUT_BUFFER_SIZE 64
 
@@ -30,6 +33,95 @@ static char input_buffer[INPUT_BUFFER_SIZE];
 static int input_length = 0;
 
 static bool wifi_request_sent = false;
+
+
+struct base64_test_stats {
+    size_t total_bytes;
+    size_t blocks;
+
+    char first[13];
+    size_t first_length;
+
+    char last[13];
+    size_t last_length;
+};
+
+/*
+ * Inspect encoded output without printing
+ * the entire 51 KB Base64 string.
+ */
+static int base64_test_output(
+    const char *data,
+    size_t length,
+    void *context)
+{
+    struct base64_test_stats *stats = context;
+
+    size_t copy_length;
+    size_t keep_length;
+
+    /* Save the first 12 encoded characters. */
+    if (stats->first_length < 12) {
+
+        copy_length = 12 - stats->first_length;
+
+        if (copy_length > length) {
+            copy_length = length;
+        }
+
+        memcpy(
+            stats->first + stats->first_length,
+            data,
+            copy_length
+        );
+
+        stats->first_length += copy_length;
+        stats->first[stats->first_length] = '\0';
+    }
+
+    /* Keep the last 12 encoded characters. */
+    if (length >= 12) {
+
+        memcpy(
+            stats->last,
+            data + length - 12,
+            12
+        );
+
+        stats->last_length = 12;
+
+    } else {
+
+        keep_length = stats->last_length;
+
+        if (keep_length + length > 12) {
+            keep_length = 12 - length;
+        }
+
+        memmove(
+            stats->last,
+            stats->last +
+                stats->last_length - keep_length,
+            keep_length
+        );
+
+        memcpy(
+            stats->last + keep_length,
+            data,
+            length
+        );
+
+        stats->last_length = keep_length + length;
+    }
+
+    stats->last[stats->last_length] = '\0';
+
+    stats->total_bytes += length;
+    stats->blocks++;
+
+    return 0;
+}
+
 
 /* ---------------------------------------------------
  * Function: serial_write_char
@@ -78,6 +170,10 @@ static void show_menu(void)
     serial_write("dns     - Test DNS resolution\n");
     serial_write("https   - Test secure HTTPS connection\n");
     serial_write("time    - Synchronize system clock\n");
+    serial_write("image   - Check stored JPEG image\n");
+    serial_write("base64  - Test JPEG Base64 encoding\n");
+    serial_write("gmail   - Send Gmail test message\n");
+    serial_write("gmailimage - Email the stored JPEG image\n");
     serial_write("-----------------------------\n");
 }
 
@@ -376,6 +472,162 @@ static void process_command(void)
 
             time_sync_now(serial_write);
         }        
+
+    } else if (strcmp(input_buffer, "image") == 0) {
+
+        char message[80];
+
+        snprintf(
+            message,
+            sizeof(message),
+            "\nStored JPEG size: %u bytes\n",
+            (unsigned int)stored_jpeg_size
+        );
+
+        serial_write(message);
+
+        if (image_data_is_jpeg()) {
+            serial_write("JPEG markers: VALID\n");
+        } else {
+            serial_write("JPEG markers: INVALID\n");
+        }        
+
+    } else if (strcmp(input_buffer, "base64") == 0) {
+
+        struct base64_test_stats stats = {0};
+
+        char message[100];
+
+        int result;
+
+        serial_write("\nBase64 JPEG Encoding Test\n");
+
+        if (!image_data_is_jpeg()) {
+
+            serial_write("ERROR: Invalid JPEG markers.\n");
+
+        } else if (!image_base64_selftest()) {
+
+            serial_write("ERROR: Base64 self-test failed.\n");
+
+        } else {
+
+            serial_write("Base64 self-test: PASSED\n");
+
+            result = image_base64_stream(
+                base64_test_output,
+                &stats
+            );
+
+            snprintf(
+                message,
+                sizeof(message),
+                "Original JPEG: %u bytes\n",
+                (unsigned int)stored_jpeg_size
+            );
+            serial_write(message);
+
+            snprintf(
+                message,
+                sizeof(message),
+                "Expected Base64: %u bytes\n",
+                (unsigned int)image_base64_encoded_size()
+            );
+            serial_write(message);
+
+            snprintf(
+                message,
+                sizeof(message),
+                "Generated Base64: %u bytes\n",
+                (unsigned int)stats.total_bytes
+            );
+            serial_write(message);
+
+            snprintf(
+                message,
+                sizeof(message),
+                "Output blocks: %u\n",
+                (unsigned int)stats.blocks
+            );
+            serial_write(message);
+
+            serial_write("First 12 characters: ");
+            serial_write(stats.first);
+            serial_write("\n");
+
+            serial_write("Last 12 characters: ");
+            serial_write(stats.last);
+            serial_write("\n");
+
+            if (result == 0 &&
+                stats.total_bytes ==
+                    image_base64_encoded_size()) {
+
+                serial_write("Base64 encoding: PASSED\n");
+
+            } else {
+
+                serial_write("Base64 encoding: FAILED\n");
+            }
+        }
+
+    } else if (strcmp(input_buffer, "gmail") == 0) {
+
+        if (!wifi_manager_has_ip()) {
+
+            serial_write("\nERROR: Wi-Fi not ready.\n");
+
+        } else if (!time_sync_is_ready()) {
+
+            serial_write("\nERROR: Run time first.\n");
+
+        } else {
+
+            int gmail_result = gmail_send_test(serial_write);
+
+            if (gmail_result == 1) {
+
+                serial_write(
+                    "\nGmail request received a redirect.\n"
+                    "Check your inbox before retrying.\n"
+                );
+
+            } else {
+
+                serial_write("\nGmail request did not complete normally.\n");
+            }
+        }
+    
+    } else if (strcmp(input_buffer, "gmailimage") == 0) {
+
+        if (!wifi_manager_has_ip()) {
+
+            serial_write("\nERROR: Wi-Fi not ready.\n");
+
+        } else if (!time_sync_is_ready()) {
+
+            serial_write("\nERROR: Run time first.\n");
+
+        } else {
+
+            int gmail_result;
+
+            gmail_result = gmail_send_image(serial_write);
+
+            if (gmail_result == 1) {
+
+                serial_write(
+                    "\nImage request received a Google redirect.\n"
+                    "Check Gmail for the JPEG attachment.\n"
+                );
+
+            } else {
+
+                serial_write(
+                    "\nImage request did not complete normally.\n"
+                );
+            }
+        }
 
     } else {
 
