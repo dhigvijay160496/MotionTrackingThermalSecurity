@@ -17,6 +17,11 @@ static struct net_mgmt_event_callback ipv4_events;
 static bool callbacks_registered;
 static atomic_t wifi_connected = ATOMIC_INIT(0);
 static atomic_t ip_ready = ATOMIC_INIT(0);
+static atomic_t connection_failed = ATOMIC_INIT(0);
+static atomic_t last_event_type = ATOMIC_INIT(0);
+static atomic_t last_event_status = ATOMIC_INIT(-999);
+static atomic_t last_status_code = ATOMIC_INIT(-1);
+static atomic_t last_reason_code = ATOMIC_INIT(-1);
 
 static void network_event_handler(struct net_mgmt_event_callback *callback,
                                   uint64_t event, struct net_if *interface)
@@ -25,18 +30,58 @@ static void network_event_handler(struct net_mgmt_event_callback *callback,
         return;
     }
 
+
+    /* Record Wi-Fi events for startup diagnostics. */
+    if (event == NET_EVENT_WIFI_CONNECT_RESULT ||
+        event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
+
+        const struct wifi_status *status =
+            (const struct wifi_status *)callback->info;
+
+        atomic_set(
+            &last_event_type,
+            event == NET_EVENT_WIFI_CONNECT_RESULT ? 1 : 2
+        );
+
+        atomic_set(&last_event_status, -999);
+        atomic_set(&last_status_code, -1);
+        atomic_set(&last_reason_code, -1);
+
+        if (status != NULL &&
+            callback->info_length >= sizeof(int)) {
+
+            atomic_set(&last_event_status, status->status);
+
+            if (callback->info_length >= sizeof(*status)) {
+                atomic_set(&last_status_code, status->status_code);
+                atomic_set(&last_reason_code, status->reason_code);
+            }
+        }
+    }
+
+
     if (event == NET_EVENT_WIFI_CONNECT_RESULT) {
-        const struct wifi_status *status = (const struct wifi_status *)callback->info;
+
+        const struct wifi_status *status =
+            (const struct wifi_status *)callback->info;
+
         if (status != NULL && status->status == 0) {
             atomic_set(&wifi_connected, 1);
+            atomic_set(&connection_failed, 0);
         } else {
             atomic_set(&wifi_connected, 0);
             atomic_set(&ip_ready, 0);
+            atomic_set(&connection_failed, 1);
         }
+
     } else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
+
         atomic_set(&wifi_connected, 0);
         atomic_set(&ip_ready, 0);
+        atomic_set(&connection_failed, 1);
+
     } else if (event == NET_EVENT_IPV4_DHCP_BOUND) {
+
         atomic_set(&ip_ready, 1);
     }
 }
@@ -83,8 +128,22 @@ int wifi_manager_start(void)
     params.bandwidth = WIFI_FREQ_BANDWIDTH_20MHZ;
     params.eap_ver = 1;   /* Preserve fields tested with WPA-auto-personal. */
 
-    return net_mgmt(NET_REQUEST_WIFI_CONNECT, wifi_interface,
-                    &params, sizeof(params));
+    int result;
+
+    atomic_set(&connection_failed, 0);
+
+    result = net_mgmt(
+        NET_REQUEST_WIFI_CONNECT,
+        wifi_interface,
+        &params,
+        sizeof(params)
+    );
+
+    if (result != 0) {
+        atomic_set(&connection_failed, 1);
+    }
+
+    return result;
 }
 
 bool wifi_manager_is_connected(void)
@@ -116,4 +175,36 @@ int wifi_manager_get_ip(char *buffer, size_t buffer_size)
         return -EINVAL;
     }
     return 0;
+}
+
+bool wifi_manager_connection_failed(void)
+{
+    return atomic_get(&connection_failed) != 0;
+}
+
+int wifi_manager_disconnect(void)
+{
+    if (wifi_interface == NULL) {
+        return -ENODEV;
+    }
+
+    return net_mgmt(
+        NET_REQUEST_WIFI_DISCONNECT,
+        wifi_interface,
+        NULL,
+        0
+    );
+}
+
+void wifi_manager_get_last_event_debug(
+    struct wifi_event_debug *info)
+{
+    if (info == NULL) {
+        return;
+    }
+
+    info->event_type = atomic_get(&last_event_type);
+    info->status = atomic_get(&last_event_status);
+    info->status_code = atomic_get(&last_status_code);
+    info->reason_code = atomic_get(&last_reason_code);
 }

@@ -17,14 +17,16 @@
 #include "wifi_manager.h"
 
 #define INPUT_BUFFER_SIZE 64
-#define WIFI_START_DELAY_MS 30000
-#define WIFI_RETRY_DELAY_MS 15000
+#define WIFI_START_DELAY_MS 5000
+#define WIFI_RETRY_DELAY_MS 5000
+#define WIFI_CONNECT_TIMEOUT_MS 20000
 
 static const struct device *const uart_device =
     DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 static char input_buffer[INPUT_BUFFER_SIZE];
 static size_t input_length;
 static bool wifi_request_sent;
+static int64_t wifi_request_time_ms = -1;
 
 static void serial_write_char(char value)
 {
@@ -111,6 +113,10 @@ static int request_wifi_connection(void)
         return 0;
     }
     serial_write("\nRequesting Wi-Fi connection...\n");
+    wifi_request_time_ms = k_uptime_get();
+    if (result != 0) {
+        wifi_request_time_ms = -1;
+    }
     result = wifi_manager_start();
     snprintf(message, sizeof(message), "Wi-Fi request result: %d\n", result);
     serial_write(message);
@@ -324,6 +330,7 @@ int main(void)
     bool previous_was_cr = false;
     bool automatic_time_attempted = false;
     int64_t next_wifi_attempt_ms;
+    bool wifi_timing_reported = false;
 
     if (!device_is_ready(uart_device)) {
         return 0;
@@ -332,7 +339,7 @@ int main(void)
     serial_write("\n====================================\n"
                  "ESP32-S3 Wi-Fi Image Email System\n"
                  "====================================\n");
-    serial_write("Wi-Fi: automatic after 30 seconds\n"
+    serial_write("Wi-Fi: automatic after 3 seconds\n"
                  "Clock: SNTP after DHCP\n"
                  "Email: manual command only\n");
     show_menu();
@@ -351,6 +358,103 @@ int main(void)
             }
             print_prompt();
         }
+        /*
+        * Measure how long Wi-Fi and DHCP took.
+        * Print the result only once.
+        */
+        if (!wifi_timing_reported &&
+            wifi_request_sent &&
+            wifi_manager_has_ip()) {
+
+            char message[128];
+
+            int64_t ready_time_ms = k_uptime_get();
+
+            int64_t connection_time_ms =
+                ready_time_ms - wifi_request_time_ms;
+
+            wifi_timing_reported = true;
+
+            snprintf(
+                message,
+                sizeof(message),
+                "\n[Timing] IPv4 ready at %lld ms from boot\n",
+                (long long)ready_time_ms
+            );
+
+            serial_write(message);
+
+            snprintf(
+                message,
+                sizeof(message),
+                "[Timing] Wi-Fi + DHCP took %lld ms\n",
+                (long long)connection_time_ms
+            );
+
+            serial_write(message);
+        }
+
+        /*
+        * Retry when:
+        * 1. The Wi-Fi driver reports failure or disconnection.
+        * 2. No IPv4 address arrives within 20 seconds.
+        *
+        * The timeout also covers a stalled DHCP process.
+        */
+        if (wifi_request_sent && !wifi_manager_has_ip()) {
+            struct wifi_event_debug debug;
+            wifi_manager_get_last_event_debug(&debug);
+            bool failed = wifi_manager_connection_failed();
+
+            bool timed_out =
+                wifi_request_time_ms >= 0 &&
+                (k_uptime_get() - wifi_request_time_ms) >=
+                    WIFI_CONNECT_TIMEOUT_MS;
+
+            if (failed || timed_out) {
+
+                char debug_message[160];
+
+                snprintf(
+                    debug_message,
+                    sizeof(debug_message),
+                    "[Wi-Fi] Event=%d Status=%d IEEE status=%d Reason=%d\n",
+                    debug.event_type,
+                    debug.status,
+                    debug.status_code,
+                    debug.reason_code
+                );
+
+                serial_write(debug_message);                
+
+                if (timed_out && !failed) {
+                    serial_write(
+                        "\n[Wi-Fi] Connection/DHCP timeout.\n"
+                    );
+
+                    /* Reset the stalled attempt. */
+                    wifi_manager_disconnect();
+
+                } else {
+                    serial_write(
+                        "\n[Wi-Fi] Connection failed or disconnected.\n"
+                    );
+                }
+
+                wifi_request_sent = false;
+                wifi_request_time_ms = -1;
+                wifi_timing_reported = false;
+
+                next_wifi_attempt_ms =
+                    k_uptime_get() + WIFI_RETRY_DELAY_MS;
+
+                serial_write(
+                    "[Wi-Fi] Retrying in 5 seconds.\n"
+                );
+
+                print_prompt();
+            }
+        }        
 
         if (!automatic_time_attempted && wifi_manager_has_ip()) {
             int result;
