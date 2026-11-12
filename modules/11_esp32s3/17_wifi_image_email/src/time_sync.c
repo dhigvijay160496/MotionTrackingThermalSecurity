@@ -33,6 +33,7 @@ int time_sync_now(time_output_callback_t output)
     char message[100];
     int result;
 
+    time_ready = false;
     output("\nStarting network time synchronization...\n");
 
     result = sntp_simple(
@@ -81,7 +82,7 @@ int time_sync_now(time_output_callback_t output)
         return -EINVAL;
     }
 
-        
+
     /*
     * Verify that the C library clock sees
     * approximately the same time as Zephyr.
