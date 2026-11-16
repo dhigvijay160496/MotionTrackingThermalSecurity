@@ -70,7 +70,12 @@ static void encode_group(
  * --------------------------------------------------- */
 size_t image_base64_encoded_size(void)
 {
-    return ((stored_jpeg_size + 2U) / 3U) * 4U;
+    return image_base64_encoded_size_for(stored_jpeg_size);
+}
+
+size_t image_base64_encoded_size_for(size_t input_size)
+{
+    return ((input_size + 2U) / 3U) * 4U;
 }
 
 /* ---------------------------------------------------
@@ -118,7 +123,9 @@ bool image_base64_selftest(void)
  * The callback will eventually send these blocks
  * through our HTTPS socket.
  * --------------------------------------------------- */
-int image_base64_stream(
+int image_base64_stream_bytes(
+    const uint8_t *jpeg_data,
+    size_t jpeg_length,
     base64_output_callback_t callback,
     void *context)
 {
@@ -133,14 +140,13 @@ int image_base64_stream(
 
     int result;
 
-    if (callback == NULL) {
+    if (callback == NULL || jpeg_data == NULL || jpeg_length == 0U) {
         return -EINVAL;
     }
 
-    while (input_position < stored_jpeg_size) {
+    while (input_position < jpeg_length) {
 
-        remaining =
-            stored_jpeg_size - input_position;
+        remaining = jpeg_length - input_position;
 
         if (remaining >= 3) {
             group_length = 3;
@@ -149,7 +155,7 @@ int image_base64_stream(
         }
 
         encode_group(
-            &stored_jpeg[input_position],
+            &jpeg_data[input_position],
             group_length,
             group
         );
@@ -195,4 +201,11 @@ int image_base64_stream(
     }
 
     return 0;
+}
+
+/* Preserve the proven stored-JPEG Base64 pathway. */
+int image_base64_stream(base64_output_callback_t callback, void *context)
+{
+    return image_base64_stream_bytes(stored_jpeg, stored_jpeg_size,
+                                     callback, context);
 }

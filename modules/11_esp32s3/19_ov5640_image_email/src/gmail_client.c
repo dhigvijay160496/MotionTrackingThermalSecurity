@@ -65,7 +65,8 @@ static int base64_to_tls(const char *data, size_t length, void *context)
     return tls_transport_send_all(*socket_fd, data, length);
 }
 
-static int gmail_send_request(gmail_output_t output, bool include_image)
+static int gmail_send_request(gmail_output_t output, bool include_image,
+                              const uint8_t *jpeg_data, size_t jpeg_length)
 {
     char json_prefix[192];
     char headers[768];
@@ -88,8 +89,13 @@ static int gmail_send_request(gmail_output_t output, bool include_image)
         output("ERROR: Gmail configuration is invalid.\n");
         return -EINVAL;
     }
-    if (include_image && (!image_data_is_jpeg() || !image_base64_selftest())) {
-        output("ERROR: JPEG or Base64 validation failed.\n");
+    if (include_image &&
+        (jpeg_data == NULL || jpeg_length < 4U ||
+         jpeg_data[0] != 0xFFU || jpeg_data[1] != 0xD8U ||
+         jpeg_data[jpeg_length - 2U] != 0xFFU ||
+         jpeg_data[jpeg_length - 1U] != 0xD9U ||
+         !image_base64_selftest())) {
+        output("ERROR: JPEG markers or Base64 test invalid.\n");
         return -EINVAL;
     }
 
@@ -105,7 +111,7 @@ static int gmail_send_request(gmail_output_t output, bool include_image)
     prefix_length = (size_t)length;
     body_length = prefix_length;
     if (include_image) {
-        body_length += image_base64_encoded_size() + 2U;  /* closing quote + brace */
+        body_length += image_base64_encoded_size_for(jpeg_length) + 2U;  /* closing quote + brace */
     }
 
     length = snprintf(headers, sizeof(headers),
@@ -139,7 +145,8 @@ static int gmail_send_request(gmail_output_t output, bool include_image)
     }
     if (include_image) {
         output("Streaming JPEG Base64 data...\n");
-        result = image_base64_stream(base64_to_tls, &socket_fd);
+        result = image_base64_stream_bytes(jpeg_data, jpeg_length,
+                                           base64_to_tls, &socket_fd);
         if (result != 0) {
             output("ERROR: JPEG stream transmission failed.\n");
             goto cleanup;
@@ -180,10 +187,16 @@ cleanup:
 
 int gmail_send_test(gmail_output_t output)
 {
-    return gmail_send_request(output, false);
+    return gmail_send_request(output, false, NULL, 0U);
 }
 
 int gmail_send_image(gmail_output_t output)
 {
-    return gmail_send_request(output, true);
+    return gmail_send_request(output, true, stored_jpeg, stored_jpeg_size);
+}
+
+int gmail_send_camera_image(gmail_output_t output,
+                            const uint8_t *jpeg, size_t jpeg_length)
+{
+    return gmail_send_request(output, true, jpeg, jpeg_length);
 }

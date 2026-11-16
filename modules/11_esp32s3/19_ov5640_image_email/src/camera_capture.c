@@ -37,6 +37,44 @@ static const struct device *const camera_device =
  * hold internal references to them.
  */
 static bool capture_attempted = false;
+static bool uart_dump_enabled = true;
+static const uint8_t *last_rgb565 = NULL;
+static size_t last_rgb565_size = 0;
+/* Non-source DMA buffer reused for JPEG output after streaming stops. */
+static uint8_t *last_jpeg_workspace = NULL;
+static size_t last_jpeg_workspace_size = 0;
+
+void camera_capture_enable_uart_dump(bool enabled)
+{
+    uart_dump_enabled = enabled;
+}
+
+int camera_capture_get_last_rgb565(const uint8_t **pixels, size_t *length)
+{
+    if (pixels == NULL || length == NULL) {
+        return -EINVAL;
+    }
+    if (last_rgb565 == NULL || last_rgb565_size != 38400U) {
+        return -ENODATA;
+    }
+    *pixels = last_rgb565;
+    *length = last_rgb565_size;
+    return 0;
+}
+
+/* Access to the other DMA buffer, once video_stream_stop() has returned. */
+int camera_capture_get_jpeg_workspace(uint8_t **workspace, size_t *capacity)
+{
+    if (workspace == NULL || capacity == NULL) {
+        return -EINVAL;
+    }
+    if (last_jpeg_workspace == NULL || last_jpeg_workspace_size == 0U) {
+        return -ENODATA;
+    }
+    *workspace = last_jpeg_workspace;
+    *capacity = last_jpeg_workspace_size;
+    return 0;
+}
 
 /*
  * Print an error code with a descriptive label.
@@ -515,6 +553,8 @@ int camera_capture_once(camera_capture_output_t output)
     }
 
     capture_attempted = true;
+    last_rgb565 = NULL;
+    last_rgb565_size = 0;
 
     output(
         "\n[Capture] Starting real OV5640 capture test.\n"
@@ -1174,7 +1214,8 @@ int camera_capture_once(camera_capture_output_t output)
     * This runs after video_stream_stop(),
     * so DMA is no longer writing to the buffer.
     */
-    if (second_result == 0 &&
+    if (uart_dump_enabled &&
+        second_result == 0 &&
         captured_second != NULL &&
         captured_second->bytesused == 38400U) {
 
@@ -1211,7 +1252,32 @@ int camera_capture_once(camera_capture_output_t output)
         }
 
         output("FRAME_RGB565_END\n");
-    }    
+    }
 
+    /* Only a completed full second frame is accepted for Gmail. */
+    if (second_result != 0 || captured_second == NULL ||
+        captured_second->bytesused != (size_t)format.size) {
+        output("[Capture] No complete second frame for Gmail.\n");
+        return -EIO;
+    }
+
+    last_rgb565 = captured_second->buffer;
+    last_rgb565_size = captured_second->bytesused;
+
+    /* Both DMA buffers have completed and streaming is stopped.
+     * Keep the second frame intact and reuse the OTHER frame for JPEG.
+     * No additional 64-KB JPEG BSS array is needed.
+     */
+    struct video_buffer *workspace_buffer = buffers[0];
+    if (workspace_buffer == captured_second) {
+        workspace_buffer = buffers[1];
+    }
+    if (workspace_buffer == NULL ||
+        workspace_buffer->buffer == captured_second->buffer) {
+        output("[Capture] No separate JPEG workspace buffer.\n");
+        return -EIO;
+    }
+    last_jpeg_workspace = workspace_buffer->buffer;
+    last_jpeg_workspace_size = (size_t)format.size;
     return 0;
 }

@@ -24,6 +24,7 @@
 #include "camera_probe.h"
 // #include "camera_xclk.h"
 #include "camera_capture.h"
+#include "camera_jpeg.h"
 
 #define INPUT_BUFFER_SIZE 64
 
@@ -103,6 +104,7 @@ static void show_menu(void)
                  "  base64     Verify Base64 stream\n"
                  "  gmail      Send plain test email\n"
                  "  gmailimage Send stored JPEG attachment\n"
+                 "  gmailreal  Capture OV5640 + JPEG + send Gmail\n"
                  "  camid      Read OV5640 chip ID\n"
                  "  camdev     Check native camera devices\n"
                  "  camcapture Capture one real OV5640 frame\n");
@@ -558,6 +560,78 @@ static void process_command(void)
             }
         }
     
+    } else if (strcmp(input_buffer, "gmailreal") == 0) {
+
+        /* A manual command: capture first, then encode, then POST. */
+        if (supervisor_thread_image_email_busy()) {
+            serial_write("\n[RealEmail] Other image email is busy.\n");
+            return;
+        }
+        if (!wifi_manager_has_ip() || !time_sync_is_ready()) {
+            serial_write("\n[RealEmail] Wi-Fi and SNTP time required.\n");
+            return;
+        }
+        if (!gmail_client_is_configured()) {
+            serial_write("\n[RealEmail] Gmail configuration invalid.\n");
+            return;
+        }
+
+        const uint8_t *raw_frame = NULL;
+        size_t raw_length = 0;
+        uint8_t *jpeg_workspace = NULL;
+        size_t jpeg_capacity = 0;
+        const uint8_t *jpeg_image = NULL;
+        size_t jpeg_length = 0;
+
+        serial_write("\n[RealEmail] Capturing OV5640 photograph...\n");
+        camera_capture_enable_uart_dump(false);
+        result = camera_capture_once(serial_write);
+        if (result != 0) {
+            snprintf(message, sizeof(message),
+                     "[RealEmail] Camera capture failed: %d\n", result);
+            serial_write(message);
+            return;
+        }
+        result = camera_capture_get_last_rgb565(&raw_frame, &raw_length);
+        if (result != 0) {
+            serial_write("[RealEmail] Second DMA frame unavailable.\n");
+            return;
+        }
+        result = camera_capture_get_jpeg_workspace(&jpeg_workspace, &jpeg_capacity);
+        if (result != 0) {
+            serial_write("[RealEmail] No JPEG output workspace available.\n");
+            return;
+        }
+        result = camera_jpeg_encode_rgb565(raw_frame, raw_length,
+                                          jpeg_workspace, jpeg_capacity,
+                                          &jpeg_length);
+        if (result != 0) {
+            snprintf(message, sizeof(message),
+                     "[RealEmail] JPEG encoding failed: %d (capacity %u bytes)\n",
+                     result, (unsigned int)jpeg_capacity);
+            serial_write(message);
+            return;
+        }
+        jpeg_image = jpeg_workspace;
+        snprintf(message, sizeof(message),
+                 "[RealEmail] Actual JPEG encoded: %u bytes (DMA workspace: %u)\n",
+                 (unsigned int)jpeg_length, (unsigned int)jpeg_capacity);
+        serial_write(message);
+        serial_write("[RealEmail] Starting HTTPS Gmail upload...\n");
+
+        result = gmail_send_camera_image(serial_write,
+                                         jpeg_image, jpeg_length);
+        if (result == GMAIL_RESULT_REDIRECT) {
+            serial_write("[RealEmail] Google acknowledged via redirect. "
+                         "Check inbox and attachment before retrying.\n");
+        } else if (result == 0) {
+            serial_write("[RealEmail] Request completed. Verify inbox.\n");
+        } else {
+            snprintf(message, sizeof(message),
+                     "[RealEmail] Gmail upload failed: %d\n", result);
+            serial_write(message);
+        }
+
     } else if (strcmp(input_buffer, "camid") == 0) {
 
         camera_probe_id(serial_write);        

@@ -20,4 +20,5 @@ target_sources(app PRIVATE
     src/camera_probe.c
     # src/camera_xclk.c
     src/camera_capture.c
+    src/camera_jpeg.c
 )
