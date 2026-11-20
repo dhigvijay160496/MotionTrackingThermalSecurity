@@ -1,5 +1,5 @@
 /*
- * Compact baseline JPEG encoder written for this project's 160x120 RGB565
+ * Compact baseline JPEG encoder written for this project's 320x240 RGB565
  * camera. Uses 4:4:4 sampling, integer separable DCT, two fixed quantization
  * tables, and legal custom JPEG Huffman tables. No external libraries needed.
  * Supports one image at a time; output is static to limit runtime allocations.
@@ -10,8 +10,8 @@
 #include <string.h>
 #include "camera_jpeg.h"
 
-#define FRAME_WIDTH 160
-#define FRAME_HEIGHT 120
+#define FRAME_WIDTH 320
+#define FRAME_HEIGHT 240
 /* JPEG output is stored in the unused first DMA frame buffer.
  * No extra 64-KB static output allocation is required.
  */

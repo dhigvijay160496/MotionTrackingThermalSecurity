@@ -5,6 +5,7 @@
 #include <zephyr/video/video.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/dma.h>
+#include <zephyr/cache.h>
 #include <soc/soc.h>
 #include <soc/gpio_reg.h>
 
@@ -16,10 +17,10 @@
 
 #include "camera_capture.h"
 
-#define CAMERA_WIDTH          160
-#define CAMERA_HEIGHT         120
+#define CAMERA_WIDTH          320
+#define CAMERA_HEIGHT         240
 #define CAMERA_BUFFER_COUNT   2
-#define CAMERA_BUFFER_ALIGN   32
+#define CAMERA_BUFFER_ALIGN   64
 #define CAMERA_TIMEOUT_MS     3000
 
 /*
@@ -54,7 +55,7 @@ int camera_capture_get_last_rgb565(const uint8_t **pixels, size_t *length)
     if (pixels == NULL || length == NULL) {
         return -EINVAL;
     }
-    if (last_rgb565 == NULL || last_rgb565_size != 38400U) {
+    if (last_rgb565 == NULL || last_rgb565_size != (size_t)(CAMERA_WIDTH * CAMERA_HEIGHT * 2U)) {
         return -ENODATA;
     }
     *pixels = last_rgb565;
@@ -158,69 +159,40 @@ static void camera_debug_register(
 
 
 /*
+ * Write one OV5640 register over I2C.
+ */
+static int camera_write_register(
+    uint16_t register_address,
+    uint8_t register_value)
+{
+    const struct device *i2c_device =
+        DEVICE_DT_GET(DT_NODELABEL(i2c1));
+
+    uint8_t data[3];
+
+    data[0] = (uint8_t)(register_address >> 8);
+    data[1] = (uint8_t)(register_address & 0xFF);
+    data[2] = register_value;
+
+    return i2c_write(
+        i2c_device,
+        data,
+        sizeof(data),
+        0x3C
+    );
+}
+
+
+
+/*
  * Inspect DMA progress while the
  * camera stream is still active.
  *
  * This does not stop or reconfigure DMA.
  */
-static void camera_print_dma_status(
-    camera_capture_output_t output)
-{
-    const struct device *dma_device =
-        DEVICE_DT_GET(
-            DT_DMAS_CTLR_BY_NAME(
-                DT_NODELABEL(lcd_cam),
-                rx
-            )
-        );
+/* Original dma_get_status frame count diagnostic removed:
+ * circular GDMA descriptors do not represent a whole-frame byte count. */
 
-    const uint32_t dma_channel =
-        DT_DMAS_CELL_BY_NAME(
-            DT_NODELABEL(lcd_cam),
-            rx,
-            channel
-        );
-
-    struct dma_status status = {0};
-
-    char message[160];
-    int result;
-
-    if (!device_is_ready(dma_device)) {
-        output("[Capture] DMA device not ready.\n");
-        return;
-    }
-
-    result = dma_get_status(
-        dma_device,
-        dma_channel,
-        &status
-    );
-
-    if (result != 0) {
-        snprintf(
-            message,
-            sizeof(message),
-            "[Capture] DMA status failed: %d\n",
-            result
-        );
-        output(message);
-        return;
-    }
-
-    snprintf(
-        message,
-        sizeof(message),
-        "[Capture] DMA busy: %u\n"
-        "[Capture] DMA read position: %u\n"
-        "[Capture] DMA total copied: %u bytes\n",
-        (unsigned int)status.busy,
-        (unsigned int)status.read_position,
-        (unsigned int)status.total_copied
-    );
-
-    output(message);
-}
 
 
 /*
@@ -266,6 +238,49 @@ static void camera_inspect_buffer(
             zero_bytes++;
         }
     }
+
+
+    /*
+    * QVGA diagnostic:
+    *
+    * Count consecutive 0xA5 bytes at the
+    * END of the captured frame buffer.
+    *
+    * The buffer was initialized with 0xA5
+    * before camera DMA started.
+    */
+    size_t trailing_a5 = 0;
+
+    while (trailing_a5 < buffer_size) {
+
+        size_t index =
+            buffer_size - 1U - trailing_a5;
+
+        if (buffer->buffer[index] != 0xA5) {
+            break;
+        }
+
+        trailing_a5++;
+    }
+
+    snprintf(
+        message,
+        sizeof(message),
+        "[Capture] Trailing 0xA5 bytes: %u\n",
+        (unsigned int)trailing_a5
+    );
+
+    output(message);
+
+    snprintf(
+        message,
+        sizeof(message),
+        "[Capture] Last non-A5 position: %u\n",
+        (unsigned int)(buffer_size - trailing_a5)
+    );
+
+    output(message);
+
 
     snprintf(
         message,
@@ -617,6 +632,51 @@ int camera_capture_once(camera_capture_output_t output)
         return -EINVAL;
     }
 
+
+    /*
+    * Project 19:
+    * QVGA frame-rate experiment.
+    *
+    * Default: 30 FPS
+    * Test:    15 FPS
+    *
+    * We want to check whether a slower
+    * camera output improves DMA capture.
+    */
+    struct video_frmival test_interval = {
+        .numerator = 1,
+        .denominator = 30
+    };
+
+    result = video_set_frmival(
+        sensor,
+        &test_interval
+    );
+
+    if (result != 0) {
+
+        print_error(
+            output,
+            "Set camera frame rate",
+            result
+        );
+
+        return result;
+    }
+
+    snprintf(
+        message,
+        sizeof(message),
+        "[DVP] Selected frame rate: %u FPS\n",
+        (unsigned int)(
+            test_interval.denominator /
+            test_interval.numerator
+        )
+    );
+
+    output(message);
+
+
     snprintf(
         message,
         sizeof(message),
@@ -721,14 +781,41 @@ int camera_capture_once(camera_capture_output_t output)
             0xA5,
             format.size
         );
+        /*
+        * Write the initialization pattern to
+        * physical PSRAM and invalidate the
+        * CPU's cached copy before DMA writes.
+        */
+        result = sys_cache_data_flush_and_invd_range(
+            buffers[i]->buffer,
+            (size_t)format.size
+        );
+
+        if (result != 0) {
+
+            print_error(
+                output,
+                "Prepare PSRAM cache",
+                result
+            );
+
+            return result;
+        }
+        
     }
 
     output("[Capture] Two DMA buffers allocated.\n");
 
     /*
-     * Step 4: Enqueue both empty buffers.
-     */
-    for (int i = 0; i < CAMERA_BUFFER_COUNT; i++) {
+    * Step 4: Queue only Buffer 0 for camera DMA.
+    *
+    * Buffer 1 remains allocated but is not
+    * connected to the active DMA transfer.
+    *
+    * After capture, Buffer 1 can be reused
+    * as the JPEG encoder workspace.
+    */
+    for (int i = 0; i < 1; i++) {
 
         result = video_enqueue(
             camera_device,
@@ -763,6 +850,18 @@ int camera_capture_once(camera_capture_output_t output)
     * Allow the OV5640's AEC and AGC
     * to adjust before actual frame capture.
     */
+    /*
+    * Use the same RGB565 byte order as ESP-IDF.
+    * Change only register 0x4300 in this test.
+    */
+    result = camera_write_register(0x4300, 0x61);
+
+    if (result != 0) {
+        print_error(output, "Set RGB565 byte order", result);
+        return result;
+    }
+
+    camera_debug_register(output, 0x4300);
 
     output("\n[AEC] Starting sensor-only warm-up...\n");
 
@@ -803,6 +902,55 @@ int camera_capture_once(camera_capture_output_t output)
     camera_debug_register(output, 0x350A);
     camera_debug_register(output, 0x350B);
 
+
+    /*
+    * Project 19:
+    * Inspect OV5640 DVP synchronization.
+    *
+    * These are read-only operations.
+    * Camera DMA has not started yet.
+    */
+    output("\n[DVP] Sensor timing configuration:\n");
+    /* Compare against working ESP-IDF RGB565 settings. */
+
+    /* Sensor clock and PLL */
+    camera_debug_register(output, 0x3034);
+    camera_debug_register(output, 0x3035);
+    camera_debug_register(output, 0x3036);
+    camera_debug_register(output, 0x3037);
+    camera_debug_register(output, 0x3108);
+
+    /* Horizontal and vertical timing */
+    camera_debug_register(output, 0x380C);
+    camera_debug_register(output, 0x380D);
+    camera_debug_register(output, 0x380E);
+    camera_debug_register(output, 0x380F);
+
+    /* RGB565 format and ISP output */
+    camera_debug_register(output, 0x4300);
+    camera_debug_register(output, 0x501F);
+    
+
+    /* VSYNC operating mode */
+    camera_debug_register(output, 0x471D);
+
+    /* VSYNC pulse width settings */
+    camera_debug_register(output, 0x4709);
+    camera_debug_register(output, 0x470A);
+    camera_debug_register(output, 0x470B);
+
+    /* PCLK, HREF and VSYNC polarity */
+    camera_debug_register(output, 0x4740);
+
+    /* Output image width */
+    camera_debug_register(output, 0x3808);
+    camera_debug_register(output, 0x3809);
+
+    /* Output image height */
+    camera_debug_register(output, 0x380A);
+    camera_debug_register(output, 0x380B);
+
+
     output("[AEC] Warm-up completed.\n");
 
     /*
@@ -816,10 +964,29 @@ int camera_capture_once(camera_capture_output_t output)
     * simply keep the sensor powered up.
     */
 
+    /*
+    * Project 19:
+    * Synchronize the start of DMA capture.
+    *
+    * GPIO7 is the physical OV5640 VSYNC pin.
+    *
+    * Wait until VSYNC goes LOW and then HIGH.
+    * This detects a complete VSYNC pulse.
+    *
+    * The OV5640 is already streaming because
+    * the exposure warm-up has finished.
+    */
+
+
 
     /*
-     * Step 5: Start camera streaming.
+     * Synchronisation now belongs entirely to the ESP32 LCD-CAM driver.
+     * The driver discards startup pixels, aligns to LCD-CAM VSYNC, and
+     * validates all ten DMA blocks before it releases the video buffer.
+     * Do not poll GPIO7 here; the physical VSYNC remains routed by pinctrl.
      */
+    output("[DVP] Using LCD-CAM VSYNC interrupt synchronisation.\n");
+
     result = video_stream_start(
         camera_device,
         VIDEO_BUF_TYPE_OUTPUT
@@ -838,7 +1005,7 @@ int camera_capture_once(camera_capture_output_t output)
 
     output("[Capture] Video streaming started.\n");
 
-
+#if 0
     /*
     * Check OV5640 exposure settings
     * immediately after streaming starts.
@@ -885,7 +1052,7 @@ int camera_capture_once(camera_capture_output_t output)
     camera_debug_register(output, 0x350A);
     camera_debug_register(output, 0x350B);
     
-
+#endif
     result = video_dequeue(
         camera_device,
         &captured,
@@ -893,24 +1060,26 @@ int camera_capture_once(camera_capture_output_t output)
     );
 
     /*
-    * Diagnostic: attempt to retrieve a second frame.
+    * Single-frame capture mode.
     *
-    * The first frame might contain startup data.
-    * The second DMA buffer contains nonzero bytes.
+    * We requested only one DMA frame.
+    * Use that completed frame directly.
+    *
+    * Keep the old variable names temporarily
+    * so the existing inspection and JPEG
+    * workspace code can still run.
     */
-    struct video_buffer *captured_second = NULL;
-    int second_result = -1;
+    struct video_buffer *captured_second = captured;
 
-    if (result == 0 && captured != NULL) {
+    int second_result =
+        (result == 0 && captured != NULL) ? 0 : -EIO;
 
-        output("[Capture] Requesting second frame...\n");
+    if (second_result == 0) {
 
-        second_result = video_dequeue(
-            camera_device,
-            &captured_second,
-            K_MSEC(500)
+        output(
+            "[Capture] Single frame received.\n"
         );
-    }    
+    }   
 
     /*
     * Check the DMA controller before
@@ -919,9 +1088,8 @@ int camera_capture_once(camera_capture_output_t output)
     * This is particularly useful when
     * video_dequeue() times out.
     */
-    output("\n[Capture] DMA progress diagnostic:\n");
-
-    camera_print_dma_status(output);
+    output("\n[Capture] GDMA uses circular staging descriptors.\n");
+    output("[Capture] Frame byte count is validated by video driver.\n");
 
     /*
     * Stop streaming after the diagnostic.
@@ -943,6 +1111,12 @@ int camera_capture_once(camera_capture_output_t output)
     }
 
     output("[Capture] Video streaming stopped.\n");
+    /*
+     * The new driver copies from internal DMA staging RAM into PSRAM
+     * using the CPU. CPU cache contains the authoritative written data.
+     * Invalidating the PSRAM destination here can DISCARD unflushed data.
+     */
+    output("[Capture] PSRAM contains CPU-copied frame data.\n");
 
     /*
     * DMA has now been stopped.
@@ -968,19 +1142,19 @@ int camera_capture_once(camera_capture_output_t output)
     */
     if (second_result == 0 && captured_second != NULL) {
 
-        output("[Capture] Second frame received!\n");
+        output("[Capture] Validated frame available.\n");
 
         if (captured_second == buffers[0]) {
 
-            output("[Capture] Second frame uses Buffer 0.\n");
+            output("[Capture] Frame uses Buffer 0.\n");
 
         } else if (captured_second == buffers[1]) {
 
-            output("[Capture] Second frame uses Buffer 1.\n");
+            output("[Capture] Frame uses Buffer 1.\n");
 
         } else {
 
-            output("[Capture] Second frame uses unknown buffer.\n");
+            output("[Capture] Frame uses unknown buffer.\n");
         }
 
         camera_inspect_buffer(
@@ -1217,12 +1391,12 @@ int camera_capture_once(camera_capture_output_t output)
     if (uart_dump_enabled &&
         second_result == 0 &&
         captured_second != NULL &&
-        captured_second->bytesused == 38400U) {
+        captured_second->bytesused == 153600U) {
 
         output("FRAME_RGB565_BEGIN\n");
 
         for (size_t offset = 0;
-            offset < 38400U;
+            offset < 153600U;
             offset += 32U) {
 
             char dump_line[88];
@@ -1249,6 +1423,14 @@ int camera_capture_once(camera_capture_output_t output)
             dump_line[used + 1] = '\0';
 
             output(dump_line);
+
+            /* UART_EXPORT_YIELD: prevent a long busy UART dump from starving threads. */
+
+            if (((offset / 32U) % 64U) == 63U) {
+
+                k_sleep(K_MSEC(1));
+
+            }
         }
 
         output("FRAME_RGB565_END\n");

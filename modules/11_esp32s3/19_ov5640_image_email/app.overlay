@@ -123,3 +123,15 @@
 &dma {
     status = "okay";
 };
+
+/*
+ * ESP32-S3-WROOM-1-N8R8
+ *
+ * External PSRAM: 8 MB
+ *
+ * Memory reserved for future camera
+ * resolutions up to 640 x 480.
+ */
+&psram0 {
+    size = <DT_SIZE_M(8)>;
+};

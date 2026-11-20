@@ -16,12 +16,12 @@ from pathlib import Path
 
 import serial
 
-WIDTH = 160
-HEIGHT = 120
+WIDTH = 320
+HEIGHT = 240
 FRAME_BYTES = WIDTH * HEIGHT * 2
 CHUNK_BYTES = 32
 EXPECTED_ROWS = FRAME_BYTES // CHUNK_BYTES
-HEX_LINE = re.compile(r"RGB565\s+(\d{5})\s+([0-9a-fA-F]{64})(?![0-9a-fA-F])")
+HEX_LINE = re.compile(r"RGB565\s+(\d{5,6})\s+([0-9a-fA-F]{64})(?![0-9a-fA-F])")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 

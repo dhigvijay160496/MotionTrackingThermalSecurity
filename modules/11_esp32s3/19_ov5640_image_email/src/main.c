@@ -4,6 +4,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/net/socket.h>
+#include <zephyr/multi_heap/shared_multi_heap.h>
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -642,6 +643,10 @@ static void process_command(void)
 
     } else if (strcmp(input_buffer, "camcapture") == 0) {
 
+        camera_capture_enable_uart_dump(true);
+        serial_write(
+            "[Capture] UART RGB565 export enabled.\n"
+        );
         camera_capture_once(serial_write);        
 
     } else {
@@ -737,6 +742,97 @@ int main(void)
     );
 
     show_menu();
+
+
+    /*
+    * Project 19: Two VGA RGB565 frame buffers.
+    *
+    * Each buffer:
+    * 640 x 480 x 2 = 614400 bytes.
+    *
+    * This tests PSRAM only, not camera DMA.
+    */
+    {
+        const size_t frame_size = 640U * 480U * 2U;
+
+        serial_write("\n[PSRAM] Testing two VGA buffers...\n");
+
+        uint8_t *frame0 = shared_multi_heap_aligned_alloc(
+            SMH_REG_ATTR_EXTERNAL,
+            64,
+            frame_size
+        );
+
+        uint8_t *frame1 = shared_multi_heap_aligned_alloc(
+            SMH_REG_ATTR_EXTERNAL,
+            64,
+            frame_size
+        );
+
+        if (frame0 == NULL || frame1 == NULL) {
+
+            serial_write("[PSRAM] Dual allocation FAILED.\n");
+
+        } else {
+
+            bool passed = true;
+
+            serial_write("[PSRAM] Both allocations successful.\n");
+
+            /*
+            * Write different patterns to the
+            * two buffers.
+            */
+            for (size_t i = 0; i < frame_size; i++) {
+
+                uint8_t pattern =
+                    (uint8_t)((i ^ (i >> 8)) & 0xFFU);
+
+                frame0[i] = pattern;
+                frame1[i] = (uint8_t)(pattern ^ 0xFFU);
+            }
+
+            /*
+            * Verify both buffers independently.
+            */
+            for (size_t i = 0; i < frame_size; i++) {
+
+                uint8_t expected =
+                    (uint8_t)((i ^ (i >> 8)) & 0xFFU);
+
+                if (frame0[i] != expected ||
+                    frame1[i] != (uint8_t)(expected ^ 0xFFU)) {
+
+                    passed = false;
+                    break;
+                }
+            }
+
+            if (passed) {
+
+                serial_write(
+                    "[PSRAM] Two VGA buffers PASSED.\n"
+                );
+
+            } else {
+
+                serial_write(
+                    "[PSRAM] Buffer verification FAILED.\n"
+                );
+            }
+        }
+
+        if (frame0 != NULL) {
+            shared_multi_heap_free(frame0);
+        }
+
+        if (frame1 != NULL) {
+            shared_multi_heap_free(frame1);
+        }
+
+        serial_write("[PSRAM] Test finished.\n");
+    }
+
 
     /*
      * Request the simulated camera capture.
