@@ -327,8 +327,8 @@ int camera_jpeg_encode_rgb565(const uint8_t *rgb565, size_t rgb565_length,
             for (int y = 0; y < 8; y++) {
                 for (int x = 0; x < 8; x++) {
                     size_t offset = 2U * ((size_t)(by + y) * FRAME_WIDTH + (bx + x));
-                    uint16_t pixel = (uint16_t)rgb565[offset] |
-                                     ((uint16_t)rgb565[offset + 1] << 8);
+                    uint16_t pixel = ((uint16_t)rgb565[offset] << 8) |
+                                    (uint16_t)rgb565[offset + 1];
                     int r = ((pixel >> 11) & 31) * 255 / 31;
                     int g = ((pixel >> 5) & 63) * 255 / 63;
                     int b = (pixel & 31) * 255 / 31;

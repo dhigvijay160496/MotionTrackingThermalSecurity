@@ -14,11 +14,9 @@ target_sources(app PRIVATE
     src/image_base64.c
     src/gmail_client.c
     src/pipeline_events.c
-    src/camera_thread.c
     src/network_thread.c
     src/supervisor_thread.c
     src/camera_probe.c
-    # src/camera_xclk.c
     src/camera_capture.c
     src/camera_jpeg.c
 )
