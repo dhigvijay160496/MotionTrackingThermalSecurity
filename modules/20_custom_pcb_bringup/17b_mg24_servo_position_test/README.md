@@ -1,0 +1,3 @@
+# MG24 servo position test (17b)
+Based on application 17. Camera remains disabled. No servo mechanical load.
+Commands (servo_debug[0]): 2 enable regulator; wait at least 2 seconds; 4 enable switch; wait at least 2 seconds; 5 enable PWM and set 1500 us; 7 set 1300 us; 8 set 1700 us; 6 stop PWM; 3 shut down. Commands 7 and 8 only work while servo rail and PWM are enabled. 5 refreshes 60-second deadline, 7/8 do not. Verify new SRAM symbol address from linker map. All nine debug words retain their original meaning. Software PWM is temporary and must be checked at the connected servo. Stop immediately on sustained current limiting, buzzing, heating or binding. No mechanical angle assumption.

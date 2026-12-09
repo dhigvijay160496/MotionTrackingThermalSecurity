@@ -1,0 +1,53 @@
+#include <zephyr/dt-bindings/pinctrl/silabs/xg24-pinctrl.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/* Enable GPIO controllers */
+
+&gpio {
+    status = "okay";
+};
+
+&gpioa {
+    status = "okay";
+};
+
+&gpiob {
+    status = "okay";
+};
+
+&gpioc {
+    status = "okay";
+};
+
+/* Configure I2C pins */
+
+&pinctrl {
+    mts_i2c0_default: mts_i2c0_default {
+        group0 {
+            pins = <I2C0_SDA_PC3>,
+                   <I2C0_SCL_PC4>;
+
+            bias-pull-up;
+            drive-open-drain;
+        };
+    };
+};
+
+/* Configure I2C and distance sensor */
+
+&i2c0 {
+    status = "okay";
+
+    clock-frequency = <100000>;
+
+    pinctrl-0 = <&mts_i2c0_default>;
+    pinctrl-names = "default";
+
+    vl53l0x: vl53l0x@29 {
+        compatible = "st,vl53l0x";
+        reg = <0x29>;
+        status = "okay";
+
+        xshut-gpios = <&gpioc 0 GPIO_ACTIVE_LOW>;
+    };
+};

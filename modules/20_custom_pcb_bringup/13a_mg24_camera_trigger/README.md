@@ -1,0 +1,2 @@
+# Standalone MG24 GPIO handshake test
+Commands: 1 camera regulator on, 5 camera switch on (only after state 1), 3 all switched rails off, 6 pulse PA05 for 100 ms (only in state 5). Servo enable commands are intentionally omitted. PA00 receives ACK. Timer is 900 s. Do not halt while powered. Never write remaining_seconds. Read actual map symbol trigger_debug (10 words, 40 bytes), command word at base+8. All GPIO work is fresh source, not a byte-identical copy of 03d. Compile and test before use.

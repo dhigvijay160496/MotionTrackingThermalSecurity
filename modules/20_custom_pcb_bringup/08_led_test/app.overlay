@@ -1,0 +1,14 @@
+/* Enable the main GPIO controller */
+&gpio {
+    status = "okay";
+};
+
+/* Enable GPIO Port A */
+&gpioa {
+    status = "okay";
+};
+
+/* Enable GPIO Port B */
+&gpiob {
+    status = "okay";
+};

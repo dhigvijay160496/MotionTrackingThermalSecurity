@@ -1,0 +1,7 @@
+# 20_mg24_awake_test
+Bench-only isolation mode. Same custom PCB pinout and sensor acquisition as 19.
+LED2 PA06 active high: 1 Hz heartbeat when thermal data valid, rapid blink if missing/stale or GPIO error. LED1 is hardware USB VBUS indicator.
+Camera regulator starts at boot, load switch after 2 s. No thermal-triggered switching, no ACK requirement, no servo motion initially. Both camera and optional servo power automatically stop 900 s after camera start; no automatic restart on timeout. Do not leave unattended. On a processor reset the test starts again. Physical bench OFF is the emergency stop.
+Command 3 stops both; 1 starts a new camera-only session from off; 9 adds servo after camera stable (2 s regulator delay then 1500 us PWM); 10 stops servo only. No mechanical tracking in this test. Use 9 only after power validation with unloaded servo.
+
+Find awake_debug and sensor_debug in the NEW map after compilation. awake_debug is 56 bytes. Offsets (hex, byte offsets from base): 00 command, 04 camera state (0 off,1 reg,5 switched), 08 servo state (0 off,2 reg,4 switched), 0C GPIO error, 10 uptime seconds, 14 session remaining seconds, 18 sensor sequence, 1C thermal valid, 20 distance valid, 24 distance mm, 28 LED level, 2C ACK level (observed only), 30 servo frame count, 34 stop reason (0 running,1 command,2 timeout,3 GPIO error). sensor_debug retains existing 92 byte layout. Old addresses are invalid.

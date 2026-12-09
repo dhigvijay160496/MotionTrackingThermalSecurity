@@ -1,0 +1,44 @@
+#include <zephyr/dt-bindings/pinctrl/silabs/xg24-pinctrl.h>
+
+/* Enable GPIO controller */
+
+&gpio {
+    status = "okay";
+};
+
+&gpioa {
+    status = "okay";
+};
+
+&gpiob {
+    status = "okay";
+};
+
+&gpioc {
+    status = "okay";
+};
+
+/* Configure the I2C pins */
+
+&pinctrl {
+    mts_i2c0_default: mts_i2c0_default {
+        group0 {
+            pins = <I2C0_SDA_PC3>,
+                   <I2C0_SCL_PC4>;
+
+            bias-pull-up;
+            drive-open-drain;
+        };
+    };
+};
+
+/* Enable I2C0 at 100 kHz */
+
+&i2c0 {
+    status = "okay";
+
+    clock-frequency = <100000>;
+
+    pinctrl-0 = <&mts_i2c0_default>;
+    pinctrl-names = "default";
+};

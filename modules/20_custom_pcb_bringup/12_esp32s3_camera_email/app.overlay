@@ -1,0 +1,156 @@
+
+#include <zephyr/dt-bindings/pinctrl/esp32s3-pinctrl.h>
+#include <zephyr/dt-bindings/video/video-interfaces.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/*
+ * Custom MTS PCB, schematic sheet 7.
+ * SDA=16, SCL=17, XCLK=15, VSYNC=7, HREF=6, PCLK=48.
+ * DVP data 0..7: GPIO9,10,11,12,13,14,21,47.
+ * Camera RESETn=18 (active low), PWDN=8 (active high).
+ */
+
+/ {
+    chosen {
+        zephyr,camera = &lcd_cam_dvp;
+    };
+};
+
+/*
+ * LCD-CAM pin assignments.
+ */
+&pinctrl {
+    mts_camera_i2c_pins: mts_camera_i2c_pins {
+        group1 {
+            pinmux = <I2C1_SDA_GPIO16>, <I2C1_SCL_GPIO17>;
+            bias-pull-up;
+            drive-open-drain;
+            output-high;
+        };
+    };
+
+    ov5640_dvp_pins: ov5640_dvp_pins {
+
+        group1 {
+            pinmux = <LCD_CAM_CAM_CLK_GPIO15>;
+            output-enable;
+        };
+
+        group2 {
+            pinmux =
+                <LCD_CAM_V_SYNC_CAM_GPIO7>,
+                <LCD_CAM_H_ENABLE_CAM_GPIO6>,
+                <LCD_CAM_CAM_PCLK_GPIO48>,
+                <LCD_CAM_DATA_IN0_GPIO9>,
+                <LCD_CAM_DATA_IN1_GPIO10>,
+                <LCD_CAM_DATA_IN2_GPIO11>,
+                <LCD_CAM_DATA_IN3_GPIO12>,
+                <LCD_CAM_DATA_IN4_GPIO13>,
+                <LCD_CAM_DATA_IN5_GPIO14>,
+                <LCD_CAM_DATA_IN6_GPIO21>,
+                <LCD_CAM_DATA_IN7_GPIO47>;
+
+            input-enable;
+            bias-disable;
+        };
+    };
+};
+
+/*
+ * OV5640 register configuration interface.
+ */
+&i2c1 {
+    status = "okay";
+    clock-frequency = <100000>;
+    pinctrl-0 = <&mts_camera_i2c_pins>;
+    pinctrl-names = "default";
+
+    ov5640: camera@3c {
+        compatible = "ovti,ov5640";
+        reg = <0x3c>;
+        status = "okay";
+        reset-gpios = <&gpio0 18 GPIO_ACTIVE_LOW>;
+        powerdown-gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+
+
+        port {
+            ov5640_ep_out: endpoint {
+
+                /* Connected ESP32-S3 DVP endpoint */
+                remote-endpoint-label = "dvp_ep_in";
+
+                bus-type = <VIDEO_BUS_TYPE_PARALLEL>;
+                bus-width = <8>;
+                data-shift = <2>;
+
+                hsync-active = <1>;
+                vsync-active = <0>;
+                pclk-sample = <1>;
+            };
+        };
+    };
+};
+
+/*
+ * ESP32-S3 LCD-CAM peripheral.
+ */
+&lcd_cam {
+    pinctrl-0 = <&ov5640_dvp_pins>;
+    pinctrl-names = "default";
+    status = "okay";
+};
+
+/*
+ * 8-bit camera receiver.
+ */
+&lcd_cam_dvp {
+    status = "okay";
+
+    source = <&ov5640>;
+
+    data-width = <8>;
+
+    cam-clk = <20000000>;
+
+    /*
+     * TEMPORARY TEST:
+     * Invert the camera VSYNC input.
+     */
+    invert-vsync;
+
+    port {
+        dvp_ep_in: endpoint {
+            remote-endpoint-label = "ov5640_ep_out";
+        };
+    };
+};
+
+/*
+ * DMA is required for image capture.
+ */
+&dma {
+    status = "okay";
+};
+
+/*
+ * ESP32-S3-WROOM-1-N8R8
+ *
+ * External PSRAM: 8 MB
+ *
+ * Memory reserved for future camera
+ * resolutions up to 640 x 480.
+ */
+&psram0 {
+    size = <DT_SIZE_M(8)>;
+};
+
+/* No other DevKit peripheral may claim the camera pins. */
+&spi2 { status = "disabled"; };
+&spi3 { status = "disabled"; };
+&i2c0 { status = "disabled"; };
+&i2s0 { status = "disabled"; };
+&i2s1 { status = "disabled"; };
+&uart1 { status = "disabled"; };
+&twai { status = "disabled"; };
+&usb_otg { status = "disabled"; };
+&usb_serial { status = "disabled"; };
